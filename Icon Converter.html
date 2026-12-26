@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Icon Converter</title><style><!DOCTYPE html>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Icon Converter</title><style>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -7,38 +7,348 @@
 </head>
 <body>
   <a href="Icon%20Converter.html">Open Icon Converter</a>
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Icon Converter</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #f3f5fa; color: #202738;
+    font: 15px system-ui, sans-serif; }
+  header { background: #263b70; color: white; padding: 22px; }
+  header h1 { margin: 0; }
+  main { max-width: 1050px; margin: 24px auto; padding: 0 16px; }
+  section { background: white; padding: 20px; margin-bottom: 16px;
+    border: 1px solid #dbe0e9; border-radius: 12px; }
+  h2 { font-size: 18px; margin-top: 0; }
+  button, select, input { font: inherit; padding: 8px;
+    border: 1px solid #b7c2d4; border-radius: 6px; }
+  button { cursor: pointer; background: #e9eef9; margin: 4px; }
+  button:hover { background: #d7e2fa; }
+  input[type=file] { max-width: 100%; }
+  .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .preview { text-align: center; background: #f7f8fb;
+    border-radius: 8px; padding: 16px; }
+  canvas { max-width: 100%; max-height: 420px;
+    background: white; border: 1px solid #ccd3e0; }
+  .tone { display: flex; flex-wrap: wrap; gap: 10px;
+    align-items: center; border-bottom: 1px solid #eee; padding: 10px 0; }
+  .swatch { width: 30px; height: 30px; display: inline-block;
+    border: 1px solid #aaa; border-radius: 5px; }
+  .tone input[type=text] { width: 130px; }
+  .tone input[type=color] { width: 55px; height: 42px; }
+  #status { color: #425a80; }
+</style>
+</head>
+<body>
+<header><h1>Icon Converter</h1></header>
+<main>
+<section>
+  <h2>Designs and Imports</h2>
+  <div class="toolbar">
+    <select id="designs" aria-label="Designs"></select>
+    <button id="rename">Rename</button>
+    <button id="remove">Delete</button>
+  </div>
+  <p>Upload designs (PNG, JPG, WebP, or ICO):</p>
+  <input type="file" id="upload" accept="image/*,.ico" multiple>
+</section>
+
+<section>
+  <h2>Image Preview</h2>
+  <div class="preview"><canvas id="preview" width="256" height="256"></canvas></div>
+  <h2>Individual Colors</h2>
+  <div id="palette"></div>
+  <button id="reset">Reset Colors</button>
+  <button id="save">Save Current Colors</button>
+</section>
+
+<section>
+  <h2>Previously Selected Colors</h2>
+  <select id="versions" aria-label="Saved versions"></select>
+  <button id="restoreVersion">Restore Selected Version</button>
+</section>
+
+<section>
+  <h2>Downloads</h2>
+  <button id="png">Download PNG</button>
+  <button id="ico">Download ICO</button>
+  <button id="backup">Export Library Backup</button>
+  <p>Import a previous library backup:</p>
+  <input type="file" id="restoreBackup" accept=".json">
+</section>
+<p id="status" role="status"></p>
+</main>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const canvas = $("preview");
+const ctx = canvas.getContext("2d", {willReadFrequently:true});
+const STORAGE = "icon-converter-recovered-library";
+let designs = [], history = [], active = null, original = null, palette = [];
+
+function uid() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2);
+}
+function message(text) { $("status").textContent = text; }
+function hex(r,g,b) {
+  return "#" + [r,g,b].map(v =>
+    Math.max(0,Math.min(255,v)).toString(16).padStart(2,"0")
+  ).join("").toUpperCase();
+}
+function rgb(value) {
+  return [1,3,5].map(i => parseInt(value.slice(i,i+2),16));
+}
+function readFile(file) {
+  return new Promise((resolve,reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+function loadImage(url) {
+  return new Promise((resolve,reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(Error("Could not load image"));
+    img.src = url;
+  });
+}
+function saveLibrary() {
+  try {
+    localStorage.setItem(STORAGE,JSON.stringify({designs,history}));
+  } catch(e) {
+    message("Browser storage is full. Export a library backup.");
+  }
+}
+function loadLibrary() {
+  try {
+    const data = JSON.parse(localStorage.getItem(STORAGE) || "{}");
+    designs = Array.isArray(data.designs) ? data.designs : [];
+    history = Array.isArray(data.history) ? data.history : [];
+  } catch(e) { message("Could not read saved library."); }
+}
+function download(blob,name) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url),2000);
+}
+function updateList() {
+  const select = $("designs");
+  select.replaceChildren();
+  designs.slice().sort((a,b) =>
+    a.name.localeCompare(b.name,undefined,{sensitivity:"base"})
+  ).forEach(d => select.add(new Option(d.name,d.id)));
+  if(active) select.value = active.id;
+  updateVersions();
+}
+function updateVersions() {
+  const select = $("versions");
+  select.replaceChildren();
+  select.add(new Option("Choose Saved Colors",""));
+  if(!active) return;
+  history.filter(h => h.designId === active.id).forEach(h => {
+    const colors = h.colors.map(c => c.to).join(" · ");
+    select.add(new Option(h.name + " · " + colors,h.id));
+  });
+}
+async function chooseDesign(design) {
+  if(!design) return;
+  active = design;
+  const img = await loadImage(design.url);
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  ctx.drawImage(img,0,0);
+  original = ctx.getImageData(0,0,canvas.width,canvas.height);
+  detectColors();
+  render();
+  updateList();
+}
+function distance(a,b) {
+  return Math.sqrt(a.reduce((s,v,i) => s+(v-b[i])**2,0));
+}
+function detectColors() {
+  const counts = new Map();
+  const data = original.data;
+  for(let i=0;i<data.length;i+=4) {
+    if(data[i+3]<64) continue;
+    const color = [data[i],data[i+1],data[i+2]]
+      .map(v => Math.min(255,Math.round(v/16)*16));
+    const key = color.join(",");
+    counts.set(key,(counts.get(key)||0)+1);
+  }
+  palette = [];
+  for(const [key,count] of [...counts].sort((a,b)=>b[1]-a[1])) {
+    const from = key.split(",").map(Number);
+    if(palette.some(p => distance(p.from,from)<42)) continue;
+    palette.push({from,to:hex(...from),
+      label:"Color "+(palette.length+1),count});
+    if(palette.length>=10) break;
+  }
+  drawPalette();
+}
+function closestColor(r,g,b) {
+  let best = 0, smallest = Infinity;
+  palette.forEach((p,i) => {
+    const d = distance(p.from,[r,g,b]);
+    if(d<smallest) { smallest=d; best=i; }
+  });
+  return best;
+}
+function render() {
+  if(!original) return;
+  const pixels = new Uint8ClampedArray(original.data);
+  if(!palette.length) {
+    ctx.putImageData(original,0,0); return;
+  }
+  for(let i=0;i<pixels.length;i+=4) {
+    if(pixels[i+3]<64) continue;
+    const color = rgb(palette[closestColor(
+      pixels[i],pixels[i+1],pixels[i+2])].to);
+    pixels[i]=color[0];
+    pixels[i+1]=color[1];
+    pixels[i+2]=color[2];
+  }
+  ctx.putImageData(new ImageData(pixels,
+    original.width,original.height),0,0);
+}
+function drawPalette() {
+  $("palette").replaceChildren();
+  palette.forEach(p => {
+    const row = document.createElement("div");
+    row.className = "tone";
+    const label = document.createElement("input");
+    label.type = "text"; label.value = p.label;
+    label.onchange = () => p.label=label.value;
+    const swatch = document.createElement("span");
+    swatch.className = "swatch";
+    swatch.style.background = p.to;
+    const picker = document.createElement("input");
+    picker.type = "color"; picker.value = p.to;
+    const code = document.createElement("input");
+    code.type = "text"; code.value = p.to; code.size=8;
+    function change(value) {
+      if(!/^#[0-9a-f]{6}$/i.test(value)) return;
+      p.to=value.toUpperCase();
+      picker.value=p.to; code.value=p.to;
+      swatch.style.background=p.to;
+      render();
+    }
+    picker.oninput = () => change(picker.value);
+    code.onchange = () => change(code.value);
+    row.append(label,swatch,picker,code);
+    $("palette").append(row);
+  });
+}
+$("upload").onchange = async e => {
+  let added=0;
+  for(const file of e.target.files) {
+    try {
+      const url = await readFile(file);
+      await loadImage(url);
+      const d = {id:uid(),name:file.name.replace(/\.[^.]+$/,""),url};
+      designs.push(d); added++;
+      if(!active) active=d;
+    } catch(err) { message("Could not import "+file.name); }
+  }
+  saveLibrary(); updateList();
+  if(active) await chooseDesign(active);
+  message(added+" design(s) imported.");
+  e.target.value="";
+};
+$("designs").onchange = () =>
+  chooseDesign(designs.find(d=>d.id===$("designs").value));
+$("rename").onclick = () => {
+  if(!active) return;
+  const name = prompt("Design name",active.name);
+  if(!name || !name.trim()) return;
+  active.name=name.trim(); saveLibrary(); updateList();
+};
+$("remove").onclick = async () => {
+  if(!active || !confirm("Delete selected design?")) return;
+  designs=designs.filter(d=>d.id!==active.id);
+  active=null; original=null; palette=[];
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  $("palette").replaceChildren();
+  saveLibrary(); updateList();
+  if(designs.length) await chooseDesign(designs[0]);
+};
+$("reset").onclick = () => {
+  palette.forEach(p=>p.to=hex(...p.from));
+  drawPalette(); render();
+};
+$("save").onclick = () => {
+  if(!active) return;
+  const h={id:uid(),designId:active.id,name:active.name,
+    colors:palette.map(p=>({label:p.label,to:p.to})),
+    image:canvas.toDataURL("image/png")};
+  history.unshift(h); saveLibrary(); updateVersions();
+  message("Color version saved.");
+};
+$("restoreVersion").onclick = async () => {
+  const h=history.find(h=>h.id===$("versions").value);
+  if(!h || !active) return;
+  await chooseDesign(active);
+  h.colors.forEach((c,i)=>{
+    if(palette[i]) {palette[i].to=c.to;palette[i].label=c.label;}
+  });
+  drawPalette(); render();
+};
+$("png").onclick = () => {
+  if(!active) return;
+  canvas.toBlob(blob => {
+    if(blob) download(blob,active.name+".png");
+  },"image/png");
+};
+$("ico").onclick = async () => {
+  if(!active) return;
+  const temp=document.createElement("canvas");
+  temp.width=temp.height=256;
+  temp.getContext("2d").drawImage(canvas,0,0,256,256);
+  const png=await new Promise(resolve=>temp.toBlob(resolve,"image/png"));
+  const bytes=new Uint8Array(await png.arrayBuffer());
+  const buffer=new ArrayBuffer(22+bytes.length);
+  const view=new DataView(buffer);
+  view.setUint16(2,1,true);
+  view.setUint16(4,1,true);
+  view.setUint16(10,1,true);
+  view.setUint16(12,32,true);
+  view.setUint32(14,bytes.length,true);
+  view.setUint32(18,22,true);
+  new Uint8Array(buffer,22).set(bytes);
+  download(new Blob([buffer],{type:"image/x-icon"}),active.name+".ico");
+};
+$("backup").onclick = () => {
+  download(new Blob([JSON.stringify({designs,history})],
+    {type:"application/json"}),"Icon-Converter-Library-Backup.json");
+};
+$("restoreBackup").onchange = async e => {
+  try {
+    const data=JSON.parse(await e.target.files[0].text());
+    if(!Array.isArray(data.designs)||!Array.isArray(data.history))
+      throw Error("Invalid backup");
+    data.designs.forEach(d=>{
+      if(!designs.some(x=>x.id===d.id)) designs.push(d);
+    });
+    data.history.forEach(h=>{
+      if(!history.some(x=>x.id===h.id)) history.push(h);
+    });
+    saveLibrary(); updateList();
+    if(!active && designs.length) await chooseDesign(designs[0]);
+    message("Library backup imported.");
+  } catch(err) {message("Backup import failed: "+err.message);}
+};
+loadLibrary();
+updateList();
+if(designs.length) chooseDesign(designs[0]).catch(e=>message(e.message));
+else message("Upload an image to begin.");
+</script>
 </body>
 </html>
-function openDB(){return new Promise((resolve,reject)=>{let req=indexedDB.open(DB,1);req.onupgradeneeded=()=>{if(!req.result.objectStoreNames.contains(STORE))req.result.createObjectStore(STORE)};req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)})}
-function readDB(){return new Promise((resolve,reject)=>{let r=db.transaction(STORE,'readonly').objectStore(STORE).get('master');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}
-function writeDB(data){return new Promise((resolve,reject)=>{let tx=db.transaction(STORE,'readwrite');tx.objectStore(STORE).put(data,'master');tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)})}
-async function save(){if(!db)throw Error('Browser storage unavailable');await writeDB(snapshot())}
-function download(blob,name){let u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1500)}
-function fileURL(f){return new Promise((ok,no)=>{let r=new FileReader();r.onload=()=>ok(r.result);r.onerror=()=>no(r.error);r.readAsDataURL(f)})}
-function image(url){return new Promise((ok,no)=>{let im=new Image();im.onload=()=>ok(im);im.onerror=()=>no(Error('Image could not load'));im.src=url})}
-function key(a,b){return [a.id,b.id].sort().join('::')}
-function approvedName(n){n=normalized(n);if(n.startsWith('faberge egg 9')||n.startsWith('tight flower faberge egg'))return 'Tight Flower Faberge Egg';if(n.startsWith('easter egg with flowers and lines decoration'))return 'Easter Egg With Flowers And Lines Decoration';if(/^og flower(?: [12])?$/.test(n))return 'OG Flower';return null}
-function applyGroups(){for(let d of designs){let n=approvedName(d.name);if(n)d.groupName=n}for(let h of history){let d=designs.find(x=>x.url===h.url);let n=approvedName(h.name)||d?.groupName;if(n)h.name=n}}
-function selectDesign(){return designs.find(d=>d.id===$('designs').value)}
-function refresh(){applyGroups();let current=active?.id||$('designs').value,seen=new Set();$('designs').replaceChildren();for(let d of [...designs].sort((a,b)=>title(nameOf(a)).localeCompare(title(nameOf(b))))){let n=nameOf(d).toLowerCase();if(seen.has(n))continue;seen.add(n);$('designs').add(new Option(title(nameOf(d)),d.id))}let target=designs.find(d=>d.id===current);if(target){let group=nameOf(target);let visible=designs.find(d=>nameOf(d)===group);if(visible)$('designs').value=visible.id}renderVersions()}
-function colorDistance(a,b){return Math.sqrt(a.reduce((s,v,i)=>s+(v-b[i])**2,0))}
-function detect(){let counts=new Map(),data=original.data;for(let i=0;i<data.length;i+=4){if(data[i+3]<64)continue;let v=[data[i],data[i+1],data[i+2]].map(x=>Math.min(255,Math.round(x/16)*16)),k=v.join(',');counts.set(k,(counts.get(k)||0)+1)}let ranked=[...counts].sort((a,b)=>b[1]-a[1]),top=[];for(let [k,n] of ranked){let v=k.split(',').map(Number);if(top.some(t=>colorDistance(t.from,v)<42))continue;top.push({from:v,to:hex(...v),label:'Color '+(top.length+1),count:n});if(top.length===10)break}let nm=nameOf(active).toLowerCase();if(/\bhbo\b/.test(nm))top=top.slice(0,1);if(/five petal flower|og flower/.test(nm)&&top.length===2){let white=top.findIndex(p=>p.from.every(v=>v>=224)),dark=top.findIndex(p=>p.from.every(v=>v<=96));if(white>=0&&dark>=0)top.splice(white,1)}palette=top;drawPalette()}
-function nearest(r,g,b){let best=0,dist=Infinity;palette.forEach((p,i)=>{let d=colorDistance(p.from,[r,g,b]);if(d<dist){dist=d;best=i}});return best}
-function render(){if(!original||!palette.length)return;let a=new Uint8ClampedArray(original.data),nm=nameOf(active).toLowerCase();for(let i=0;i<a.length;i+=4){if(a[i+3]<64)continue;if(/five petal flower|og flower/.test(nm)&&palette.length===1&&a[i]>224&&a[i+1]>224&&a[i+2]>224)continue;let c=rgb(palette[nearest(a[i],a[i+1],a[i+2])].to);a[i]=c[0];a[i+1]=c[1];a[i+2]=c[2]}ctx.putImageData(new ImageData(a,original.width,original.height),0,0)}
-function drawPalette(){$('palette').replaceChildren();palette.forEach((p,i)=>{let div=document.createElement('div');div.className='tone';let label=document.createElement('input');label.value=title(p.label);label.setAttribute('aria-label','Color Area');label.onchange=()=>p.label=label.value;let sw=document.createElement('span');sw.className='swatch';sw.style.backgroundColor=p.to;let picker=document.createElement('input');picker.type='color';picker.value=p.to;let code=document.createElement('input');code.value=p.to;code.size=8;picker.oninput=()=>{p.to=picker.value.toUpperCase();code.value=p.to;sw.style.backgroundColor=p.to;render()};code.onchange=()=>{if(/^#[0-9a-f]{6}$/i.test(code.value)){p.to=code.value.toUpperCase();picker.value=p.to;sw.style.backgroundColor=p.to;render()}else code.value=p.to};div.append(label,sw,picker,code);$('palette').append(div)})}
-async function choose(d){if(!d)return;active=d;let im=await image(d.url);cv.width=im.naturalWidth||512;cv.height=im.naturalHeight||512;ctx.clearRect(0,0,cv.width,cv.height);ctx.drawImage(im,0,0);original=ctx.getImageData(0,0,cv.width,cv.height);detect();render();refresh()}
-function dominant(h){let colors=(h.colors||[]).filter(c=>/^#[0-9A-F]{6}$/i.test(c.to||'')),seen=new Set();return colors.filter(c=>{let k=c.to.toUpperCase();if(seen.has(k))return false;seen.add(k);return true}).slice(0,3)}
-function renderVersions(){let current=$('versions').value,n=active?nameOf(active):null,items=history.filter(h=>h.name===n||designs.some(d=>nameOf(d)===n&&(h.name===d.name||h.url===d.url)));let entries=items.map((h,i)=>({h,i,c:dominant(h)}));entries.sort((a,b)=>{let ac=a.c[0],bc=b.c[0],af=family(ac?.to),bf=family(bc?.to),al=title(ac?.label||'Color'),bl=title(bc?.label||'Color');return af.localeCompare(bf)||al.localeCompare(bl)||String(ac?.to||'').localeCompare(String(bc?.to||''))});$('versions').replaceChildren();$('versions').add(new Option('Choose Saved Colors',''));for(let x of entries){let c=x.c[0];$('versions').add(new Option(family(c?.to)+' · '+title(c?.label||'Color')+' · '+(x.c.map(v=>v.to).join(' · ')||'Saved Image'),x.h.id))}if(entries.some(x=>x.h.id===current))$('versions').value=current;details()}
-async function detected(url){let im=await image(url),can=document.createElement('canvas');can.width=Math.min(im.naturalWidth,512);can.height=Math.min(im.naturalHeight,512);let c=can.getContext('2d',{willReadFrequently:true});c.drawImage(im,0,0,can.width,can.height);let a=c.getImageData(0,0,can.width,can.height).data,counts=new Map();for(let i=0;i<a.length;i+=4){if(a[i+3]<64)continue;let k=hex(...[a[i],a[i+1],a[i+2]].map(v=>Math.min(255,Math.round(v/16)*16)));counts.set(k,(counts.get(k)||0)+1)}let out=[];for(let [to,count] of [...counts].sort((a,b)=>b[1]-a[1])){if(out.some(x=>colorDistance(rgb(x.to),rgb(to))<42))continue;out.push({to,label:'Detected Color',count,detected:true});if(out.length===3)break}return out}
-async function details(){let h=history.find(x=>x.id===$('versions').value),target=$('details');target.replaceChildren();if(!h)return;let cs=dominant(h);if(!cs.length)try{cs=await detected(h.url)}catch(e){}if($('versions').value!==h.id)return;for(let c of cs.slice(0,3)){let row=document.createElement('div');row.className='color-row';let sw=document.createElement('span');sw.className='swatch';sw.style.backgroundColor=c.to;let text=document.createElement('span');text.textContent=title(c.label||'Color')+' · '+c.to.toUpperCase()+(c.detected?' (Detected From Image)':'');row.append(sw,text);target.append(row)}}
-function simpleSignature(url){return url.slice(0,120)}
-async function scan(){let list=$('reviewList');list.replaceChildren();let pairs=[];for(let i=0;i<designs.length;i++)for(let j=i+1;j<designs.length;j++){let a=designs[i],b=designs[j],k=key(a,b);if(['yes','no'].includes(decisions[k])||nameOf(a)===nameOf(b))continue;if(normalized(a.name)===normalized(b.name)||simpleSignature(a.url)===simpleSignature(b.url))pairs.push([a,b])}if(!pairs.length){$('reviews').hidden=true;status('No unresolved duplicate matches found.');return}$('reviews').hidden=false;for(let [a,b] of pairs){let row=document.createElement('div');row.className='review',pics=document.createElement('div');pics.className='pair';for(let d of [a,b]){let f=document.createElement('figure'),im=document.createElement('img'),cap=document.createElement('figcaption');im.src=d.url;cap.textContent=d.name;f.append(im,cap);pics.append(f)}let sel=document.createElement('select');for(let [value,label] of [['later','Review Later'],['yes','Same Design'],['no','Different Designs']])sel.add(new Option(label,value));sel.value=pending[key(a,b)]?.decision||decisions[key(a,b)]||'later';sel.onchange=()=>{pending[key(a,b)]={a:a.id,b:b.id,decision:sel.value};$('saveGroups').hidden=false;$('groupStatus').textContent='Unsaved grouping decisions.'};row.append(pics,sel);list.append(row)}}
-async function saveGroups(){let entries=Object.values(pending).filter(x=>x.decision!=='later');if(!entries.length)return;let before=JSON.stringify(snapshot());try{for(let e of entries){let a=designs.find(d=>d.id===e.a),b=designs.find(d=>d.id===e.b);if(!a||!b)continue;decisions[key(a,b)]=e.decision;if(e.decision==='yes'){b.groupName=nameOf(a);for(let h of history)if(h.url===b.url||h.name===b.name)h.name=nameOf(a)}}await save();pending={};$('saveGroups').hidden=true;$('groupStatus').textContent='Grouping decisions saved successfully.';refresh();await scan()}catch(err){let old=JSON.parse(before);designs=old.designs;history=old.history;decisions=old.matchDecisions;$('groupStatus').textContent='Save failed. Decisions are still pending: '+err.message}}
-$('designs').onchange=()=>choose(selectDesign()).catch(e=>status(e.message));$('reset').onclick=()=>{palette.forEach(p=>p.to=hex(...p.from));drawPalette();render()};$('saveColors').onclick=async()=>{if(!active)return;let h={id:uid(),name:nameOf(active),url:cv.toDataURL('image/png'),colors:palette.map(p=>({label:p.label,to:p.to,count:p.count}))};history.unshift(h);try{await save();refresh();$('versions').value=h.id;details();status('Color combination saved.')}catch(e){status('Save failed: '+e.message)}};$('versions').onchange=async()=>{let h=history.find(x=>x.id===$('versions').value);if(!h)return;let im=await image(h.url);cv.width=im.naturalWidth;cv.height=im.naturalHeight;ctx.drawImage(im,0,0);original=ctx.getImageData(0,0,cv.width,cv.height);detect();for(let i=0;i<Math.min(palette.length,(h.colors||[]).length);i++)palette[i].to=h.colors[i].to;drawPalette();render();details()};
-$('rename').onclick=async()=>{if(!active)return;let n=prompt('Design Name',nameOf(active));if(!n?.trim())return;let old=nameOf(active),members=designs.filter(d=>nameOf(d)===old),before=JSON.stringify(snapshot());for(let d of members){d.name=n.trim();if(d.groupName)d.groupName=n.trim()}for(let h of history)if(h.name===old)h.name=n.trim();try{await save();refresh();status('Design name saved successfully.')}catch(e){let x=JSON.parse(before);designs=x.designs;history=x.history;decisions=x.matchDecisions;active=designs.find(d=>d.id===active.id);refresh();status('Rename failed: '+e.message)}};
-$('delete').onclick=async()=>{if(!active||!confirm('Delete '+active.name+' from Designs?'))return;designs=designs.filter(d=>d.id!==active.id);active=null;await save();refresh();if(designs.length)choose(designs[0])};
-async function importFiles(e,older){let files=[...e.target.files];for(let f of files){try{let url=await fileURL(f),name=f.name.replace(/\.(png|ico)$/i,'').replace(/[_-]/g,' ');if(older){history.push({id:uid(),name,url,colors:await detected(url)})}else{designs.push({id:uid(),name,url})}}catch(err){status('Import failed: '+err.message)}}applyGroups();await save();refresh();if(!active&&designs.length)await choose(designs[0]);status(files.length+' file(s) imported.');e.target.value=''}$('importDesigns').onchange=e=>importFiles(e,false);$('importOlder').onchange=e=>importFiles(e,true);$('scan').onclick=scan;$('saveGroups').onclick=saveGroups;
-$('png').onclick=()=>cv.toBlob(b=>b&&download(b,(active?.name||'Design')+'-'+palette.map(p=>p.to.slice(1)).join('-')+'.png'),'image/png');$('ico').onclick=async()=>{let c=document.createElement('canvas');c.width=c.height=256;c.getContext('2d').drawImage(cv,0,0,256,256);let bytes=new Uint8Array(await(await fetch(c.toDataURL('image/png'))).arrayBuffer()),buffer=new ArrayBuffer(22+bytes.length),v=new DataView(buffer);v.setUint16(2,1,true);v.setUint16(4,1,true);v.setUint16(10,1,true);v.setUint16(12,32,true);v.setUint32(14,bytes.length,true);v.setUint32(18,22,true);new Uint8Array(buffer,22).set(bytes);download(new Blob([buffer],{type:'image/x-icon'}),(active?.name||'Design')+'-'+palette.map(p=>p.to.slice(1)).join('-')+'.ico')};$('backup').onclick=()=>download(new Blob([JSON.stringify(snapshot())],{type:'application/json'}),'Icon-Converter-Library-Backup.json');$('restore').onchange=async e=>{try{let data=JSON.parse(await e.target.files[0].text());if(!Array.isArray(data.designs)||!Array.isArray(data.history))throw Error('Invalid backup');for(let d of data.designs)if(!designs.some(x=>x.id===d.id||x.url===d.url))designs.push(d);for(let h of data.history)if(!history.some(x=>x.id===h.id||x.url===h.url))history.push(h);decisions={...data.matchDecisions,...decisions};await save();refresh();status('Backup merged without deleting existing entries.')}catch(err){status('Restore failed: '+err.message)}};
-(async()=>{try{db=await openDB();let d=await readDB();if(d){designs=d.designs||[];history=d.history||[];decisions=d.matchDecisions||{}}else{try{let old=JSON.parse(localStorage.getItem('icon-converter-master-v3')||'{}');designs=old.designs||[];history=old.history||[];decisions=old.matchDecisions||{}}catch(e){}}applyGroups();await save();refresh();if(designs.length)await choose(designs[0]);status('Library loaded.')}catch(e){status('Storage unavailable: '+e.message+'. Use Export Library Backup after importing.')}})();
-})();
-</script></body></html>
